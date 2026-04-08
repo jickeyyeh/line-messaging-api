@@ -162,7 +162,7 @@ def build_message(df, client):
             contents=prompt
         )
         if getattr(response, "text", None):
-            return response.text
+            return f"{now}\n{response.text}"
         return f"{now}\n⚠️ Gemini 沒有返回可用文字內容，改用簡易格式。\n" + df.to_string(index=False)
     except Exception as e:
         print(f"Gemini 失敗，改用純文字: {e}")
