@@ -2,9 +2,12 @@ import os
 import requests
 import pandas as pd
 from datetime import datetime
+from zoneinfo import ZoneInfo
 from bs4 import BeautifulSoup
 from dotenv import load_dotenv
 from google import genai
+from requests.adapters import HTTPAdapter
+from urllib3.util.retry import Retry
 
 # --- 1. 環境變數設定 ---
 load_dotenv()
@@ -14,7 +17,27 @@ LINE_USER_ID = os.getenv("LINE_USER_ID")  # 可選：指定發送對象（個人
 TARGET_URL = "https://histock.tw/stock/public.aspx"
 
 model_name = "gemini-2.5-flash"
-client = genai.Client(api_key=GEMINI_API_KEY)
+client = genai.Client(api_key=GEMINI_API_KEY) if GEMINI_API_KEY else None
+
+
+def get_now_tw() -> str:
+    return datetime.now(ZoneInfo("Asia/Taipei")).strftime("%Y/%m/%d %H:%M:%S")
+
+
+def build_session() -> requests.Session:
+    session = requests.Session()
+    retry = Retry(
+        total=3,
+        connect=3,
+        read=3,
+        backoff_factor=2,
+        status_forcelist=[429, 500, 502, 503, 504],
+        allowed_methods=["GET", "POST"],
+    )
+    adapter = HTTPAdapter(max_retries=retry)
+    session.mount("https://", adapter)
+    session.mount("http://", adapter)
+    return session
 
 
 def get_histock_data():
@@ -27,7 +50,9 @@ def get_histock_data():
     }
 
     try:
-        response = requests.get(TARGET_URL, headers=headers, timeout=(10, 45))
+        session = build_session()
+        response = session.get(TARGET_URL, headers=headers, timeout=(10, 45))
+        response.raise_for_status()
         response.encoding = 'utf-8'
 
         soup = BeautifulSoup(response.text, 'html.parser')
@@ -67,15 +92,15 @@ def get_histock_data():
         df = df.drop(columns=cols_to_remove)
 
         rename_map = {
-            '抽籤日期':    '抽籤日期',
+            '抽籤日期': '抽籤日期',
             '股票代號 名稱': '股票代號名稱',
-            '發行市場':    '發行市場',
-            '申購期間':    '申購期間',
-            '承銷張數':    '承銷張數',
-            '承銷價':      '承銷價',
-            '市價':        '市價',
-            '獲利':        '獲利',
-            '報酬率(%)':   '報酬率',
+            '發行市場': '發行市場',
+            '申購期間': '申購期間',
+            '承銷張數': '承銷張數',
+            '承銷價': '承銷價',
+            '市價': '市價',
+            '獲利': '獲利',
+            '報酬率(%)': '報酬率',
         }
         df = df.rename(columns={k: v for k, v in rename_map.items() if k in df.columns})
 
@@ -88,6 +113,15 @@ def get_histock_data():
         print(df.to_string(index=False))
         return df
 
+    except requests.ConnectTimeout:
+        print("❌ 連線逾時：無法連到 HiStock")
+        return None
+    except requests.ReadTimeout:
+        print("❌ 讀取逾時：HiStock 回應太慢")
+        return None
+    except requests.RequestException as e:
+        print(f"❌ HTTP 請求失敗: {e}")
+        return None
     except Exception as e:
         print(f"❌ 發生錯誤: {e}")
         import traceback
@@ -96,9 +130,13 @@ def get_histock_data():
 
 
 def build_message(df, client):
-    """產生要發送的訊息文字"""
-    if df is None or df.empty:
-        return "今日無符合條件（未截止）的申購項目。"
+    now = get_now_tw()
+
+    if df is None:
+        return f"{now}\n⚠️ 資料抓取失敗，可能是網站逾時或結構變更。"
+
+    if df.empty:
+        return f"{now}\n今日無可申購項目。"
 
     data_text = df.to_string(index=False)
     prompt = f"""
@@ -108,43 +146,48 @@ def build_message(df, client):
 
 要求：
 1. 標題為「📈 最新可參與申購股票」
-2. 每個項目清楚列出：股票名稱、申購期間、承銷價、目前市價、預估獲利、獲利幾%、承銷張數、抽籤日期
-3. 若獲利豐厚（報酬率超過 50%）請加註 🔥
-4. 內容簡潔，適合手機閱讀
+2. 第一行先顯示目前台北時間：{now}
+3. 每個項目清楚列出：股票名稱、申購期間、承銷價、目前市價、預估獲利、獲利幾%、承銷張數、抽籤日期
+4. 若獲利豐厚（報酬率超過 30%）請加註 🔥
+5. 內容簡潔，適合手機閱讀
 """
     print("🤖 Gemini 正在整理資料...")
+
     try:
+        if client is None:
+            raise ValueError("未設定 GEMINI_API_KEY")
+
         response = client.models.generate_content(
             model=model_name,
             contents=prompt
         )
-        return response.text if getattr(response, "text", None) else "Gemini 沒有返回可用文字內容。"
+        if getattr(response, "text", None):
+            return response.text
+        return f"{now}\n⚠️ Gemini 沒有返回可用文字內容，改用簡易格式。\n" + df.to_string(index=False)
     except Exception as e:
-        print(f"  Gemini 失敗，改用純文字: {e}")
-        now = datetime.now().strftime("%Y/%m/%d    %H:%M:%S")  # ← 新增
-        lines = [now, "📈 最新可參與申購股票\n" + "─" * 40]  # ← 修改
+        print(f"Gemini 失敗，改用純文字: {e}")
+        lines = [now, "📈 最新可參與申購股票", "─" * 40]
         for _, row in df.iterrows():
-            hot = " 🔥" if float(row.get("報酬率", 0) or 0) > 50 else ""
+            try:
+                rate = float(str(row.get("報酬率", 0)).replace('%', '').strip() or 0)
+            except ValueError:
+                rate = 0
+            hot = " 🔥" if rate > 50 else ""
             lines.append(
                 f"【{row.get('股票代號名稱', '')}】{row.get('發行市場', '')}{hot}\n"
-                f"  申購期間：{row.get('申購期間', '')}\n"
-                f"  承銷價：{row.get('承銷價', '')}　市價：{row.get('市價', '')}\n"
-                f"  獲利：{row.get('獲利', '')}　報酬率：{row.get('報酬率', '')}%\n"
-                f"  承銷張數：{row.get('承銷張數', '')}\n"
-                f"  抽籤日期：{row.get('抽籤日期', '')}"
+                f"申購期間：{row.get('申購期間', '')}\n"
+                f"承銷價：{row.get('承銷價', '')}　市價：{row.get('市價', '')}\n"
+                f"獲利：{row.get('獲利', '')}　報酬率：{row.get('報酬率', '')}%\n"
+                f"承銷張數：{row.get('承銷張數', '')}\n"
+                f"抽籤日期：{row.get('抽籤日期', '')}"
             )
             lines.append("─" * 40)
         return "\n".join(lines)
 
 
 def send_line_message(message: str):
-    """
-    透過 LINE Messaging API 發送訊息。
-    - 若有設定 LINE_USER_ID → push message（發給指定用戶/群組）
-    - 若無設定 LINE_USER_ID → broadcast（發給所有好友）
-    """
     if not LINE_CHANNEL_ACCESS_TOKEN:
-        print("⚠️  未設定 LINE_CHANNEL_ACCESS_TOKEN，跳過發送")
+        print("⚠️ 未設定 LINE_CHANNEL_ACCESS_TOKEN，跳過發送")
         return
 
     headers = {
@@ -152,32 +195,30 @@ def send_line_message(message: str):
         "Content-Type": "application/json"
     }
 
-    # LINE 單則訊息最多 5000 字，超過要切割
     MAX_LEN = 4900
     chunks = [message[i:i + MAX_LEN] for i in range(0, len(message), MAX_LEN)]
+    session = build_session()
 
     for idx, chunk in enumerate(chunks, 1):
         payload_messages = [{"type": "text", "text": chunk}]
 
         if LINE_USER_ID:
-            # Push message：發給特定 userId / groupId / roomId
             url = "https://api.line.me/v2/bot/message/push"
             payload = {
                 "to": LINE_USER_ID,
                 "messages": payload_messages
             }
         else:
-            # Broadcast：發給所有已加好友的用戶
             url = "https://api.line.me/v2/bot/message/broadcast"
             payload = {"messages": payload_messages}
 
         try:
-            r = requests.post(url, headers=headers, json=payload, timeout=10)
+            r = session.post(url, headers=headers, json=payload, timeout=(10, 30))
             if r.status_code == 200:
                 print(f"✅ LINE 發送成功（第 {idx}/{len(chunks)} 段）")
             else:
-                print(f"⚠️  LINE 發送失敗（第 {idx} 段）: {r.status_code} - {r.text}")
-        except Exception as e:
+                print(f"⚠️ LINE 發送失敗（第 {idx} 段）: {r.status_code} - {r.text}")
+        except requests.RequestException as e:
             print(f"❌ LINE 發送例外（第 {idx} 段）: {e}")
 
 
