@@ -27,7 +27,7 @@ def get_histock_data():
     }
 
     try:
-        response = requests.get(TARGET_URL, headers=headers, timeout=15)
+        response = requests.get(TARGET_URL, headers=headers, timeout=(10, 45))
         response.encoding = 'utf-8'
 
         soup = BeautifulSoup(response.text, 'html.parser')
