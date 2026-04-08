@@ -16,7 +16,7 @@ LINE_CHANNEL_ACCESS_TOKEN = os.getenv("LINE_CHANNEL_ACCESS_TOKEN")
 LINE_USER_ID = os.getenv("LINE_USER_ID")  # 可選：指定發送對象（個人/群組）
 TARGET_URL = "https://histock.tw/stock/public.aspx"
 
-model_name = "gemini-2.5-flash"
+model_name = "gemma-4-26b-a4b-it"
 client = genai.Client(api_key=GEMINI_API_KEY) if GEMINI_API_KEY else None
 
 
@@ -146,9 +146,10 @@ def build_message(df, client):
 
 要求：
 1. 標題為「📈 最新可參與申購股票」
-2. 每個項目清楚列出：股票名稱、申購期間、承銷價、目前市價、預估獲利、獲利幾%、承銷張數、抽籤日期
+2. 每個項目清楚列出：股票名稱、發行市場、申購期間、承銷價、目前市價、預估獲利、獲利幾%、承銷張數、抽籤日期
 3. 若獲利豐厚（報酬率超過 30%）請加註 🔥
-4. 內容簡潔，適合手機閱讀
+4. 依照申購期間由近到遠, 從上到下列出
+5. 內容簡潔，適合手機閱讀
 """
     print("🤖 Gemini 正在整理資料...")
 
