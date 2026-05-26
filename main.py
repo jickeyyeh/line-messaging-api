@@ -9,7 +9,7 @@ from google import genai
 from requests.adapters import HTTPAdapter
 from urllib3.util.retry import Retry
 
-# --- 1. 環境變數設定 ----
+# --- 1. 環境變數設定 -----
 load_dotenv()
 GEMINI_API_KEY = os.getenv("GEMINI_API_KEY")
 LINE_CHANNEL_ACCESS_TOKEN = os.getenv("LINE_CHANNEL_ACCESS_TOKEN")
