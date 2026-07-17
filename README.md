@@ -1,2 +1,2 @@
 # line-messaging-api
-line串google gemini api
+Github Actions --> Python 爬蟲 --> google gemini api --> Line Bot
