@@ -16,7 +16,9 @@ LINE_CHANNEL_ACCESS_TOKEN = os.getenv("LINE_CHANNEL_ACCESS_TOKEN")
 LINE_USER_ID = os.getenv("LINE_USER_ID")  # 可選：指定發送對象（個人/群組）
 TARGET_URL = "https://histock.tw/stock/public.aspx"
 
-model_name = "gemini-3-flash-preview"
+#model_name = "gemini-3-flash-preview"
+model_name = "gemini-3.6-flash"
+
 client = genai.Client(api_key=GEMINI_API_KEY) if GEMINI_API_KEY else None
 
 
