@@ -2,7 +2,7 @@ name: Daily Stock Alert
 
 on:
   schedule:
-    - cron: '36 21 * * 0-4'   # 台北時間 05:36，只跑週一到週五
+    - cron: '32 21 * * 0-4'   # 台北時間 05:32，只跑週一到週五
   workflow_dispatch:           # 允許手動觸發，方便測試
 
 jobs:
